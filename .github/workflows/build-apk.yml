@@ -1,25 +1,52 @@
-
-name: Build Android APK v1.5
+name: Build and Package Management Life v1.6
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - build-new-apk
     paths:
-      - 'MZ_SOURCE_v1.5.zip'
+      - 'MZ_SOURCE_v1.6_REVISED.zip'
       - '.github/workflows/build-apk.yml'
-  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: management-life-v1-6-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  build:
+  build-and-package:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      SOURCE_ARCHIVE: MZ_SOURCE_v1.6_REVISED.zip
+      PACKAGE_ROOT: release-package
+      BUILD_TOOLS_VERSION: '35.0.0'
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify and extract source ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s "$SOURCE_ARCHIVE"
+          unzip -tq "$SOURCE_ARCHIVE"
+          mkdir -p extracted-source
+          unzip -q "$SOURCE_ARCHIVE" -d extracted-source
+          PROJECT_ROOT="$(find extracted-source -type f -name settings.gradle.kts -print -quit | xargs -r dirname)"
+          test -n "$PROJECT_ROOT"
+          test -s "$PROJECT_ROOT/SOURCE_VERSION.txt"
+          test -s "$PROJECT_ROOT/app/build.gradle.kts"
+          test -s "$PROJECT_ROOT/tools/run_source_checks.sh"
+          echo "PROJECT_ROOT=$PROJECT_ROOT" >> "$GITHUB_ENV"
+          echo "Project root: $PROJECT_ROOT"
+          sha256sum "$SOURCE_ARCHIVE"
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -28,186 +55,191 @@ jobs:
           java-version: '17'
 
       - name: Set up Android SDK
-        shell: bash
-        run: |
-          set -euo pipefail
+        uses: android-actions/setup-android@v3
+        with:
+          packages: |
+            platform-tools
+            platforms;android-35
+            build-tools;35.0.0
 
-          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-
-          test -d "$SDK_ROOT"
-          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
-
-          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
-
-          if [ -z "$SDKMANAGER" ]; then
-            echo "ERROR: sdkmanager not found"
-            exit 1
-          fi
-
-          echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
-          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
-
-          echo "Android SDK: $SDK_ROOT"
-          echo "SDK Manager: $SDKMANAGER"
-
-      - name: Install Android SDK packages
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses || true
-
-          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" \
-            "platform-tools" \
-            "platforms;android-36" \
-            "build-tools;36.0.0"
-
-      - name: Verify source archive
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          test -f MZ_SOURCE_v1.5.zip
-          echo "Source archive found."
-          sha256sum MZ_SOURCE_v1.5.zip
-          unzip -t MZ_SOURCE_v1.5.zip
-
-      - name: Extract source
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          mkdir -p source
-          unzip -q MZ_SOURCE_v1.5.zip -d source
-
-          echo "Extracted files:"
-          find source -maxdepth 3 -type f | head -100
-
-          ROOT="$(find source \( -name settings.gradle -o -name settings.gradle.kts \) -type f | head -1)"
-
-          if [ -z "$ROOT" ]; then
-            echo "ERROR: Gradle settings file not found."
-            exit 1
-          fi
-
-          PROJECT_ROOT="$(dirname "$ROOT")"
-          echo "PROJECT_ROOT=$PROJECT_ROOT" >> "$GITHUB_ENV"
-
-          echo "Project root: $PROJECT_ROOT"
-
-      - name: Verify and patch temporary build configuration
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          python3 - <<'PY'
-          import os
-          import pathlib
-          import re
-
-          root = pathlib.Path(os.environ["PROJECT_ROOT"])
-
-          gradle_files = (
-              list(root.rglob("build.gradle")) +
-              list(root.rglob("build.gradle.kts"))
-          )
-
-          if not gradle_files:
-              raise SystemExit("ERROR: No Gradle build files found.")
-
-          for path in gradle_files:
-              text = path.read_text(encoding="utf-8")
-              original = text
-
-              text = re.sub(
-                  r'compileSdk\s*=\s*35\b',
-                  'compileSdk = 36',
-                  text
-              )
-
-              text = re.sub(
-                  r'compileSdk\s+35\b',
-                  'compileSdk 36',
-                  text
-              )
-
-              text = text.replace("8.6.1", "8.10.0")
-              text = text.replace("2.0.20", "2.2.10")
-
-              if text != original:
-                  path.write_text(text, encoding="utf-8")
-                  print(f"Patched temporary file: {path}")
-
-          print("Temporary build configuration check completed.")
-          PY
-
-      - name: Set up Gradle
+      - name: Set up Gradle 8.7
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.11.1'
+          gradle-version: '8.7'
 
-      - name: Build Debug APK
+      - name: Validate source metadata
+        id: meta
         working-directory: ${{ env.PROJECT_ROOT }}
         shell: bash
         run: |
           set -euo pipefail
-          gradle assembleDebug --stacktrace
+          value() { sed -n "s/^$1=//p" SOURCE_VERSION.txt | head -n 1; }
+          source_id="$(value SOURCE_ID)"
+          app_id="$(value APP_ID)"
+          version_name="$(value APP_VERSION_NAME)"
+          version_code="$(value APP_VERSION_CODE)"
+          database_version="$(value DATABASE_VERSION)"
+          archive_version="$(value SOURCE_ARCHIVE_VERSION)"
+          test "$source_id" = "SOURCE-32-TEST"
+          test "$app_id" = "ir.modiriyatzendegi.test"
+          test "$version_name" = "1.6.0"
+          test "$version_code" = "83"
+          test "$database_version" = "18"
+          test "$archive_version" = "1.6"
+          {
+            echo "source_id=$source_id"
+            echo "app_id=$app_id"
+            echo "version_name=$version_name"
+            echo "version_code=$version_code"
+            echo "database_version=$database_version"
+            echo "archive_version=$archive_version"
+          } >> "$GITHUB_OUTPUT"
 
-      - name: Verify APK
+      - name: Create 11-part package structure
         shell: bash
         run: |
           set -euo pipefail
+          mkdir -p "$PACKAGE_ROOT"/{01_APK,02_SOURCE_ARCHIVE,03_EXTRACTED_SOURCE,04_BUILD_ENVIRONMENT,05_BUILD_LOGS,06_TEST_REPORTS,07_CHANGELOG,08_BUILD_METADATA,09_HASHES,10_REBUILD_GUIDE,11_OPTIONAL_ARTIFACTS} dist
 
-          APK="$(find "$PROJECT_ROOT" \
-            -path '*/build/outputs/apk/debug/*.apk' \
-            -type f | head -1)"
-
-          if [ -z "$APK" ]; then
-            echo "ERROR: Debug APK not found."
-            exit 1
-          fi
-
-          mkdir -p "$GITHUB_WORKSPACE/apk-output"
-
-          cp "$APK" \
-            "$GITHUB_WORKSPACE/apk-output/management-life-v1.5-debug.apk"
-
-          echo "APK_PATH=$APK" >> "$GITHUB_ENV"
-
-          ls -lh "$APK"
-
-      - name: Verify APK package information
+      - name: Run source regression checks
+        working-directory: ${{ env.PROJECT_ROOT }}
         shell: bash
         run: |
           set -euo pipefail
+          bash tools/run_source_checks.sh 2>&1 | tee "$GITHUB_WORKSPACE/$PACKAGE_ROOT/06_TEST_REPORTS/source-checks.txt"
 
-          APK="$GITHUB_WORKSPACE/apk-output/management-life-v1.5-debug.apk"
-          AAPT="$ANDROID_HOME/build-tools/36.0.0/aapt"
+      - name: Match source metadata to Android configuration
+        working-directory: ${{ env.PROJECT_ROOT }}
+        env:
+          APP_ID: ${{ steps.meta.outputs.app_id }}
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          DATABASE_VERSION: ${{ steps.meta.outputs.database_version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -F "applicationId = \"$APP_ID\"" app/build.gradle.kts
+          grep -F "versionName = \"$VERSION_NAME\"" app/build.gradle.kts
+          grep -F "versionCode = $VERSION_CODE" app/build.gradle.kts
+          grep -F "DATABASE_VERSION = $DATABASE_VERSION" app/src/main/java/ir/kambiz/daftar/MainActivity.kt
 
-          test -f "$AAPT"
+      - name: Build debug APK
+        working-directory: ${{ env.PROJECT_ROOT }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle --no-daemon --stacktrace clean assembleDebug 2>&1 | tee "$GITHUB_WORKSPACE/$PACKAGE_ROOT/05_BUILD_LOGS/gradle-build.log"
 
+      - name: Verify APK identity and copy
+        working-directory: ${{ env.PROJECT_ROOT }}
+        env:
+          APP_ID: ${{ steps.meta.outputs.app_id }}
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          AAPT="$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION/aapt"
           BADGING="$("$AAPT" dump badging "$APK")"
+          printf '%s\n' "$BADGING" | tee "$GITHUB_WORKSPACE/$PACKAGE_ROOT/08_BUILD_METADATA/apk-badging.txt"
+          grep -F "package: name='$APP_ID' versionCode='$VERSION_CODE' versionName='$VERSION_NAME'" <<< "$BADGING"
+          NAME="Modiriat-Zendegi_${APP_ID}_v${VERSION_NAME}_build${VERSION_CODE}_debug.apk"
+          cp "$APK" "$GITHUB_WORKSPACE/$PACKAGE_ROOT/01_APK/$NAME"
+          sha256sum "$GITHUB_WORKSPACE/$PACKAGE_ROOT/01_APK/$NAME" > "$GITHUB_WORKSPACE/$PACKAGE_ROOT/09_HASHES/apk-sha256.txt"
 
-          echo "$BADGING" | head -20
+      - name: Copy source archive and extracted source
+        working-directory: ${{ env.PROJECT_ROOT }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp "$GITHUB_WORKSPACE/$SOURCE_ARCHIVE" "$GITHUB_WORKSPACE/$PACKAGE_ROOT/02_SOURCE_ARCHIVE/"
+          cp -a "$GITHUB_WORKSPACE/$PROJECT_ROOT/." "$GITHUB_WORKSPACE/$PACKAGE_ROOT/03_EXTRACTED_SOURCE/"
+          sha256sum "$GITHUB_WORKSPACE/$PACKAGE_ROOT/02_SOURCE_ARCHIVE/$SOURCE_ARCHIVE" > "$GITHUB_WORKSPACE/$PACKAGE_ROOT/09_HASHES/source-archive-sha256.txt"
 
-          echo "$BADGING" | grep -F \
-            "package: name='ir.modiriyatzendegi.test' versionCode='82' versionName='1.0.0'"
+      - name: Write build metadata and rebuild guide
+        working-directory: ${{ env.PROJECT_ROOT }}
+        env:
+          SOURCE_ID: ${{ steps.meta.outputs.source_id }}
+          APP_ID: ${{ steps.meta.outputs.app_id }}
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          DATABASE_VERSION: ${{ steps.meta.outputs.database_version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "SOURCE_ID=$SOURCE_ID"
+            echo "APP_ID=$APP_ID"
+            echo "APP_VERSION_NAME=$VERSION_NAME"
+            echo "APP_VERSION_CODE=$VERSION_CODE"
+            echo "DATABASE_VERSION=$DATABASE_VERSION"
+            echo "BUILD_TYPE=debug"
+            echo "GIT_COMMIT=$GITHUB_SHA"
+            echo "WORKFLOW_RUN=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "JAVA_VERSION=$(java -version 2>&1 | head -n 1)"
+            echo "GRADLE_VERSION=$(gradle --version | grep '^Gradle ' | head -n 1)"
+            echo "ANDROID_BUILD_TOOLS=$BUILD_TOOLS_VERSION"
+            echo "BUILD_DATE_UTC=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } > "$GITHUB_WORKSPACE/$PACKAGE_ROOT/08_BUILD_METADATA/BUILD_METADATA.txt"
+          cp SOURCE_VERSION.txt "$GITHUB_WORKSPACE/$PACKAGE_ROOT/08_BUILD_METADATA/"
+          cp BUILD_GUIDE.md "$GITHUB_WORKSPACE/$PACKAGE_ROOT/10_REBUILD_GUIDE/"
+          test ! -f CHANGELOG.md || cp CHANGELOG.md "$GITHUB_WORKSPACE/$PACKAGE_ROOT/07_CHANGELOG/"
+          cat > "$GITHUB_WORKSPACE/$PACKAGE_ROOT/10_REBUILD_GUIDE/REBUILD_STEPS.txt" <<'GUIDE'
+          1. Install Java 17 and Android SDK platform/build-tools 35.
+          2. Install Gradle 8.7.
+          3. Extract the source archive in 02_SOURCE_ARCHIVE.
+          4. Open the extracted Android project root.
+          5. Run: gradle --no-daemon clean assembleDebug
+          6. Verify APK identity against SOURCE_VERSION.txt and BUILD_METADATA.txt.
+          7. Verify SHA-256 values in 09_HASHES.
+          This is a debug test build, not a signed production release.
+          GUIDE
+          {
+            echo "Source: $SOURCE_ID"
+            echo "Version: $VERSION_NAME ($VERSION_CODE)"
+            echo "Commit: $GITHUB_SHA"
+            echo "CI debug build only. Device testing and release signing are not implied."
+          } > "$GITHUB_WORKSPACE/$PACKAGE_ROOT/06_TEST_REPORTS/BUILD_RESULT.txt"
 
-      - name: Upload APK artifact
+      - name: Verify 11 sections and create final ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          for folder in 01_APK 02_SOURCE_ARCHIVE 03_EXTRACTED_SOURCE 04_BUILD_ENVIRONMENT 05_BUILD_LOGS 06_TEST_REPORTS 07_CHANGELOG 08_BUILD_METADATA 09_HASHES 10_REBUILD_GUIDE 11_OPTIONAL_ARTIFACTS; do
+            test -d "$PACKAGE_ROOT/$folder"
+          done
+          {
+            echo "Commit: $GITHUB_SHA"
+            echo "Runner: $RUNNER_OS"
+            echo "Java: $(java -version 2>&1 | head -n 1)"
+            echo "Gradle: $(gradle --version | grep '^Gradle ' | head -n 1)"
+            echo "Android Build Tools: $BUILD_TOOLS_VERSION"
+          } > "$PACKAGE_ROOT/04_BUILD_ENVIRONMENT/CI_ENVIRONMENT.txt"
+          ZIP="Modiriat-Zendegi_${{ steps.meta.outputs.source_id }}_v${{ steps.meta.outputs.archive_version }}_FULL-PACKAGE.zip"
+          zip -qr "dist/$ZIP" "$PACKAGE_ROOT"
+          unzip -tq "dist/$ZIP"
+          sha256sum "dist/$ZIP" > "dist/$ZIP.sha256"
+
+      - name: Upload complete 11-part package
         uses: actions/upload-artifact@v4
         with:
-          name: Management-Life-v1.5-Debug-APK
-          path: apk-output/management-life-v1.5-debug.apk
+          name: management-life-${{ steps.meta.outputs.source_id }}-v${{ steps.meta.outputs.archive_version }}-FULL-PACKAGE
+          path: |
+            dist/*.zip
+            dist/*.sha256
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 90
 
-      - name: Build summary
-        if: always()
-        shell: bash
-        run: |
-          echo "## Management Life 2.0 - v1.5" >> "$GITHUB_STEP_SUMMARY"
-          echo "Source: MZ_SOURCE_v1.5.zip" >> "$GITHUB_STEP_SUMMARY"
-          echo "Branch: build-new-apk" >> "$GITHUB_STEP_SUMMARY"
-          echo "Build result: ${{ job.status }}" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: SOURCE-v1.6-build-failure-diagnostics
+          path: |
+            release-package/04_BUILD_ENVIRONMENT/**
+            release-package/05_BUILD_LOGS/**
+            release-package/06_TEST_REPORTS/**
+          if-no-files-found: ignore
+          retention-days: 14
