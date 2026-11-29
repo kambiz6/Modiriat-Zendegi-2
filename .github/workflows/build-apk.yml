@@ -7,7 +7,7 @@ on:
     branches:
       - build-new-apk
     paths:
-      - 'MZ_SOURCE_v1.6_REVISED.zip'
+      - 'MZ_SOURCE_v1.6.zip'
       - '.github/workflows/build-apk.yml'
 
 permissions:
@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 60
 
     env:
-      SOURCE_ARCHIVE: MZ_SOURCE_v1.6_REVISED.zip
+      SOURCE_ARCHIVE: MZ_SOURCE_v1.6.zip
       PACKAGE_ROOT: release-package
       BUILD_TOOLS_VERSION: '35.0.0'
 
@@ -46,6 +46,7 @@ jobs:
           test -n "$PROJECT_ROOT"
           test -s "$PROJECT_ROOT/SOURCE_VERSION.txt"
           test -s "$PROJECT_ROOT/app/build.gradle.kts"
+          test -s "$PROJECT_ROOT/build.gradle.kts"
           test -s "$PROJECT_ROOT/tools/run_source_checks.sh"
 
           echo "PROJECT_ROOT=$PROJECT_ROOT" >> "$GITHUB_ENV"
@@ -72,16 +73,16 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/dev/null || true
           "$SDKMANAGER" --install \
             "platform-tools" \
-            "platforms;android-35" \
+            "platforms;android-36" \
             "build-tools;35.0.0"
 
           test -x "$ANDROID_HOME/platform-tools/adb"
           test -x "$ANDROID_HOME/build-tools/35.0.0/aapt"
 
-      - name: Set up Gradle 8.7
+      - name: Set up Gradle 8.13
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.7'
+          gradle-version: '8.13'
 
       - name: Validate source metadata
         id: meta
@@ -147,6 +148,10 @@ jobs:
           grep -F "versionCode = $VERSION_CODE" app/build.gradle.kts
           grep -F "DATABASE_VERSION = $DATABASE_VERSION" app/src/main/java/ir/kambiz/daftar/MainActivity.kt
 
+          grep -F "compileSdk = 36" app/build.gradle.kts
+          grep -F 'id("com.android.application") version "8.11.1"' build.gradle.kts
+          grep -F 'id("org.jetbrains.kotlin.android") version "2.2.20"' build.gradle.kts
+
       - name: Build debug APK
         working-directory: ${{ env.PROJECT_ROOT }}
         shell: bash
@@ -205,11 +210,15 @@ jobs:
             echo "APP_VERSION_NAME=$VERSION_NAME"
             echo "APP_VERSION_CODE=$VERSION_CODE"
             echo "DATABASE_VERSION=$DATABASE_VERSION"
+            echo "ANDROID_COMPILE_SDK=36"
+            echo "ANDROID_GRADLE_PLUGIN=8.11.1"
+            echo "KOTLIN_GRADLE_PLUGIN=2.2.20"
+            echo "GRADLE_VERSION=8.13"
             echo "BUILD_TYPE=debug"
             echo "GIT_COMMIT=$GITHUB_SHA"
             echo "WORKFLOW_RUN=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             echo "JAVA_VERSION=$(java -version 2>&1 | head -n 1)"
-            echo "GRADLE_VERSION=$(gradle --version | grep '^Gradle ' | head -n 1)"
+            echo "GRADLE_VERSION_ACTUAL=$(gradle --version | grep '^Gradle ' | head -n 1)"
             echo "ANDROID_BUILD_TOOLS=$BUILD_TOOLS_VERSION"
             echo "BUILD_DATE_UTC=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           } > "$GITHUB_WORKSPACE/$PACKAGE_ROOT/08_BUILD_METADATA/BUILD_METADATA.txt"
@@ -222,8 +231,8 @@ jobs:
           fi
 
           cat > "$GITHUB_WORKSPACE/$PACKAGE_ROOT/10_REBUILD_GUIDE/REBUILD_STEPS.txt" <<'GUIDE'
-          1. Install Java 17 and Android SDK platform/build-tools 35.
-          2. Install Gradle 8.7.
+          1. Install Java 17 and Android SDK platform 36 plus Build Tools 35.0.0.
+          2. Install Gradle 8.13.
           3. Extract the source archive in 02_SOURCE_ARCHIVE.
           4. Open the extracted Android project root.
           5. Run: gradle --no-daemon clean assembleDebug
