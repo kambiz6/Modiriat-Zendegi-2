@@ -21,6 +21,7 @@ jobs:
   build-and-package:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+
     env:
       SOURCE_ARCHIVE: MZ_SOURCE_v1.6_REVISED.zip
       PACKAGE_ROOT: release-package
@@ -36,16 +37,22 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+
           test -s "$SOURCE_ARCHIVE"
           unzip -tq "$SOURCE_ARCHIVE"
+
           mkdir -p extracted-source
           unzip -q "$SOURCE_ARCHIVE" -d extracted-source
+
           PROJECT_ROOT="$(find extracted-source -type f -name settings.gradle.kts -print -quit | xargs -r dirname)"
+
           test -n "$PROJECT_ROOT"
           test -s "$PROJECT_ROOT/SOURCE_VERSION.txt"
           test -s "$PROJECT_ROOT/app/build.gradle.kts"
           test -s "$PROJECT_ROOT/tools/run_source_checks.sh"
+
           echo "PROJECT_ROOT=$PROJECT_ROOT" >> "$GITHUB_ENV"
+
           echo "Project root: $PROJECT_ROOT"
           sha256sum "$SOURCE_ARCHIVE"
 
@@ -55,17 +62,15 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install Android SDK packages
         shell: bash
         run: |
           set -euo pipefail
+
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/16.0/bin/sdkmanager"
-          if [ ! -x "$SDKMANAGER" ]; then
-            SDKMANAGER="$(command -v sdkmanager)"
-          fi
+
+          test -x "$SDKMANAGER"
+
           "$SDKMANAGER" --licenses </dev/null
           "$SDKMANAGER" "platform-tools"
           "$SDKMANAGER" "platforms;android-35"
@@ -82,19 +87,25 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          value() { sed -n "s/^$1=//p" SOURCE_VERSION.txt | head -n 1; }
+
+          value() {
+            sed -n "s/^$1=//p" SOURCE_VERSION.txt | head -n 1
+          }
+
           source_id="$(value SOURCE_ID)"
           app_id="$(value APP_ID)"
           version_name="$(value APP_VERSION_NAME)"
           version_code="$(value APP_VERSION_CODE)"
           database_version="$(value DATABASE_VERSION)"
           archive_version="$(value SOURCE_ARCHIVE_VERSION)"
+
           test "$source_id" = "SOURCE-32-TEST"
           test "$app_id" = "ir.modiriyatzendegi.test"
           test "$version_name" = "1.6.0"
           test "$version_code" = "83"
           test "$database_version" = "18"
           test "$archive_version" = "1.6"
+
           {
             echo "source_id=$source_id"
             echo "app_id=$app_id"
@@ -108,13 +119,27 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p "$PACKAGE_ROOT"/{01_APK,02_SOURCE_ARCHIVE,03_EXTRACTED_SOURCE,04_BUILD_ENVIRONMENT,05_BUILD_LOGS,06_TEST_REPORTS,07_CHANGELOG,08_BUILD_METADATA,09_HASHES,10_REBUILD_GUIDE,11_OPTIONAL_ARTIFACTS} dist
+
+          mkdir -p "$PACKAGE_ROOT"/{
+          01_APK,
+          02_SOURCE_ARCHIVE,
+          03_EXTRACTED_SOURCE,
+          04_BUILD_ENVIRONMENT,
+          05_BUILD_LOGS,
+          06_TEST_REPORTS,
+          07_CHANGELOG,
+          08_BUILD_METADATA,
+          09_HASHES,
+          10_REBUILD_GUIDE,
+          11_OPTIONAL_ARTIFACTS
+          } dist
 
       - name: Run source regression checks
         working-directory: ${{ env.PROJECT_ROOT }}
         shell: bash
         run: |
           set -euo pipefail
+
           bash tools/run_source_checks.sh 2>&1 | tee "$GITHUB_WORKSPACE/$PACKAGE_ROOT/06_TEST_REPORTS/source-checks.txt"
 
       - name: Match source metadata to Android configuration
@@ -127,9 +152,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+
           grep -F "applicationId = \"$APP_ID\"" app/build.gradle.kts
           grep -F "versionName = \"$VERSION_NAME\"" app/build.gradle.kts
           grep -F "versionCode = $VERSION_CODE" app/build.gradle.kts
+
           grep -F "DATABASE_VERSION = $DATABASE_VERSION" app/src/main/java/ir/kambiz/daftar/MainActivity.kt
 
       - name: Build debug APK
@@ -137,6 +164,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+
           gradle --no-daemon --stacktrace clean assembleDebug 2>&1 | tee "$GITHUB_WORKSPACE/$PACKAGE_ROOT/05_BUILD_LOGS/gradle-build.log"
 
       - name: Verify APK identity and copy
@@ -148,14 +176,23 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+
           APK="app/build/outputs/apk/debug/app-debug.apk"
+
           test -s "$APK"
+
           AAPT="$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION/aapt"
+
           BADGING="$("$AAPT" dump badging "$APK")"
+
           printf '%s\n' "$BADGING" | tee "$GITHUB_WORKSPACE/$PACKAGE_ROOT/08_BUILD_METADATA/apk-badging.txt"
+
           grep -F "package: name='$APP_ID' versionCode='$VERSION_CODE' versionName='$VERSION_NAME'" <<< "$BADGING"
+
           NAME="Modiriat-Zendegi_${APP_ID}_v${VERSION_NAME}_build${VERSION_CODE}_debug.apk"
+
           cp "$APK" "$GITHUB_WORKSPACE/$PACKAGE_ROOT/01_APK/$NAME"
+
           sha256sum "$GITHUB_WORKSPACE/$PACKAGE_ROOT/01_APK/$NAME" > "$GITHUB_WORKSPACE/$PACKAGE_ROOT/09_HASHES/apk-sha256.txt"
 
       - name: Copy source archive and extracted source
@@ -163,8 +200,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+
           cp "$GITHUB_WORKSPACE/$SOURCE_ARCHIVE" "$GITHUB_WORKSPACE/$PACKAGE_ROOT/02_SOURCE_ARCHIVE/"
+
           cp -a "$GITHUB_WORKSPACE/$PROJECT_ROOT/." "$GITHUB_WORKSPACE/$PACKAGE_ROOT/03_EXTRACTED_SOURCE/"
+
           sha256sum "$GITHUB_WORKSPACE/$PACKAGE_ROOT/02_SOURCE_ARCHIVE/$SOURCE_ARCHIVE" > "$GITHUB_WORKSPACE/$PACKAGE_ROOT/09_HASHES/source-archive-sha256.txt"
 
       - name: Write build metadata and rebuild guide
@@ -178,6 +218,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+
           {
             echo "SOURCE_ID=$SOURCE_ID"
             echo "APP_ID=$APP_ID"
@@ -192,9 +233,15 @@ jobs:
             echo "ANDROID_BUILD_TOOLS=$BUILD_TOOLS_VERSION"
             echo "BUILD_DATE_UTC=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           } > "$GITHUB_WORKSPACE/$PACKAGE_ROOT/08_BUILD_METADATA/BUILD_METADATA.txt"
+
           cp SOURCE_VERSION.txt "$GITHUB_WORKSPACE/$PACKAGE_ROOT/08_BUILD_METADATA/"
+
           cp BUILD_GUIDE.md "$GITHUB_WORKSPACE/$PACKAGE_ROOT/10_REBUILD_GUIDE/"
-          test ! -f CHANGELOG.md || cp CHANGELOG.md "$GITHUB_WORKSPACE/$PACKAGE_ROOT/07_CHANGELOG/"
+
+          if [ -f CHANGELOG.md ]; then
+            cp CHANGELOG.md "$GITHUB_WORKSPACE/$PACKAGE_ROOT/07_CHANGELOG/"
+          fi
+
           cat > "$GITHUB_WORKSPACE/$PACKAGE_ROOT/10_REBUILD_GUIDE/REBUILD_STEPS.txt" <<'GUIDE'
           1. Install Java 17 and Android SDK platform/build-tools 35.
           2. Install Gradle 8.7.
@@ -205,6 +252,7 @@ jobs:
           7. Verify SHA-256 values in 09_HASHES.
           This is a debug test build, not a signed production release.
           GUIDE
+
           {
             echo "Source: $SOURCE_ID"
             echo "Version: $VERSION_NAME ($VERSION_CODE)"
@@ -216,9 +264,23 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for folder in 01_APK 02_SOURCE_ARCHIVE 03_EXTRACTED_SOURCE 04_BUILD_ENVIRONMENT 05_BUILD_LOGS 06_TEST_REPORTS 07_CHANGELOG 08_BUILD_METADATA 09_HASHES 10_REBUILD_GUIDE 11_OPTIONAL_ARTIFACTS; do
+
+          for folder in \
+            01_APK \
+            02_SOURCE_ARCHIVE \
+            03_EXTRACTED_SOURCE \
+            04_BUILD_ENVIRONMENT \
+            05_BUILD_LOGS \
+            06_TEST_REPORTS \
+            07_CHANGELOG \
+            08_BUILD_METADATA \
+            09_HASHES \
+            10_REBUILD_GUIDE \
+            11_OPTIONAL_ARTIFACTS
+          do
             test -d "$PACKAGE_ROOT/$folder"
           done
+
           {
             echo "Commit: $GITHUB_SHA"
             echo "Runner: $RUNNER_OS"
@@ -226,9 +288,13 @@ jobs:
             echo "Gradle: $(gradle --version | grep '^Gradle ' | head -n 1)"
             echo "Android Build Tools: $BUILD_TOOLS_VERSION"
           } > "$PACKAGE_ROOT/04_BUILD_ENVIRONMENT/CI_ENVIRONMENT.txt"
+
           ZIP="Modiriat-Zendegi_${{ steps.meta.outputs.source_id }}_v${{ steps.meta.outputs.archive_version }}_FULL-PACKAGE.zip"
+
           zip -qr "dist/$ZIP" "$PACKAGE_ROOT"
+
           unzip -tq "dist/$ZIP"
+
           sha256sum "dist/$ZIP" > "dist/$ZIP.sha256"
 
       - name: Upload complete 11-part package
