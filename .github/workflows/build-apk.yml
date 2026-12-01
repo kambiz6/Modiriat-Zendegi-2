@@ -235,15 +235,33 @@ jobs:
               2>&1 | tee "$GITHUB_WORKSPACE/$PACKAGE_ROOT/05_BUILD_LOGS/gradle-build.log"
           fi
 
-      - name: Verify APK identity
+      - name: Verify identity and permanently sign test APK
+        id: signing
         shell: bash
         working-directory: ${{ steps.meta.outputs.project_dir }}
         env:
           APP_ID: ${{ steps.meta.outputs.app_id }}
           VERSION_NAME: ${{ steps.meta.outputs.version_name }}
           VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          KEYSTORE_B64: ${{ secrets.TEST_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.TEST_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.TEST_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.TEST_KEY_PASSWORD }}
         run: |
           set -euo pipefail
+          umask 077
+
+          if [ "$APP_ID" != "ir.modiriyatzendegi.test" ]; then
+            echo "Signing stopped: this workflow may sign only the test application."
+            exit 1
+          fi
+
+          for value in KEYSTORE_B64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!value}" ]; then
+              echo "Required signing secret is missing: $value"
+              exit 1
+            fi
+          done
 
           raw_apk="$(find app/build/outputs/apk -type f -name '*.apk' | grep '/debug/' | head -n 1)"
 
@@ -251,21 +269,57 @@ jobs:
           test -s "$raw_apk"
 
           aapt="$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION/aapt"
+          zipalign="$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION/zipalign"
+          apksigner="$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION/apksigner"
 
           badging="$("$aapt" dump badging "$raw_apk")"
 
           printf '%s\n' "$badging" \
-            | tee "$GITHUB_WORKSPACE/$PACKAGE_ROOT/08_BUILD_METADATA/apk-badging.txt"
-
-          printf '%s\n' "$badging" \
             | grep -F "package: name='$APP_ID' versionCode='$VERSION_CODE' versionName='$VERSION_NAME'"
 
-          apk_name="Modiriat-Zendegi_v${VERSION_NAME}_build${VERSION_CODE}_debug.apk"
+          key_file="$RUNNER_TEMP/test-upload.jks"
+          aligned_apk="$RUNNER_TEMP/test-aligned.apk"
+          signed_apk="$GITHUB_WORKSPACE/$PACKAGE_ROOT/01_APK/Modiriat-Zendegi_v${VERSION_NAME}_build${VERSION_CODE}_debug.apk"
 
-          cp "$raw_apk" "$GITHUB_WORKSPACE/$PACKAGE_ROOT/01_APK/$apk_name"
+          cleanup() {
+            rm -f "$key_file" "$aligned_apk"
+          }
+          trap cleanup EXIT
 
-          sha256sum "$GITHUB_WORKSPACE/$PACKAGE_ROOT/01_APK/$apk_name" \
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$key_file"
+          test -s "$key_file"
+
+          "$zipalign" -f -v 4 "$raw_apk" "$aligned_apk"
+
+          "$apksigner" sign \
+            --ks "$key_file" \
+            --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:KEYSTORE_PASSWORD \
+            --key-pass env:KEY_PASSWORD \
+            --out "$signed_apk" \
+            "$aligned_apk"
+
+          "$apksigner" verify --verbose --print-certs "$signed_apk" \
+            > "$GITHUB_WORKSPACE/$PACKAGE_ROOT/08_BUILD_METADATA/apk-signature-verification.txt"
+
+          cert_sha256="$("$apksigner" verify --print-certs "$signed_apk" \
+            | sed -n 's/.*certificate SHA-256 digest: //p' \
+            | head -n 1)"
+
+          if [ -z "$cert_sha256" ]; then
+            echo "Could not read the signed APK certificate fingerprint."
+            exit 1
+          fi
+
+          echo "cert_sha256=$cert_sha256" >> "$GITHUB_OUTPUT"
+
+          sha256sum "$signed_apk" \
             > "$GITHUB_WORKSPACE/$PACKAGE_ROOT/09_HASHES/apk-sha256.txt"
+
+          printf '%s\n' "$badging" \
+            > "$GITHUB_WORKSPACE/$PACKAGE_ROOT/08_BUILD_METADATA/apk-badging.txt"
+
+          echo "Test APK identity verified and APK signing completed."
 
       - name: Record metadata and build environment
         shell: bash
@@ -276,6 +330,7 @@ jobs:
           VERSION_CODE: ${{ steps.meta.outputs.version_code }}
           DATABASE_VERSION: ${{ steps.meta.outputs.database_version }}
           SOURCE_VERSION: ${{ steps.meta.outputs.source_archive_version }}
+          SIGNING_CERT_SHA256: ${{ steps.signing.outputs.cert_sha256 }}
         run: |
           set -euo pipefail
 
@@ -286,7 +341,9 @@ jobs:
             echo "APP_VERSION_CODE=$VERSION_CODE"
             echo "DATABASE_VERSION=$DATABASE_VERSION"
             echo "SOURCE_ARCHIVE_VERSION=$SOURCE_VERSION"
-            echo "BUILD_TYPE=debug"
+            echo "BUILD_TYPE=debug-signed"
+            echo "SIGNING_STATUS=verified"
+            echo "SIGNING_CERT_SHA256=$SIGNING_CERT_SHA256"
             echo "GIT_COMMIT=$GITHUB_SHA"
             echo "GITHUB_REF=$GITHUB_REF"
             echo "WORKFLOW_RUN=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
@@ -319,7 +376,8 @@ jobs:
             echo "- Application ID: $APP_ID"
             echo "- Database version: $DATABASE_VERSION"
             echo "- Commit: $GITHUB_SHA"
-            echo "- Build type: Debug"
+            echo "- Build type: Debug (permanently signed test APK)"
+            echo "- Signing certificate SHA-256: $SIGNING_CERT_SHA256"
             echo "- Device installation and runtime acceptance are not implied."
           } > "$PACKAGE_ROOT/06_TEST_REPORTS/BUILD_RESULT.txt"
 
@@ -329,7 +387,7 @@ jobs:
             echo "3. Open the extracted Android project."
             echo "4. Run ./gradlew clean assembleDebug."
             echo "5. Verify APK identity and SHA-256."
-            echo "This package contains a debug build."
+            echo "This package contains a permanently signed test debug APK."
           } > "$PACKAGE_ROOT/10_REBUILD_GUIDE/REBUILD_STEPS.txt"
 
       - name: Record source archive hash
