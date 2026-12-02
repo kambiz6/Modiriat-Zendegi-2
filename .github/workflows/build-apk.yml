@@ -1,5 +1,5 @@
 
-name: Build Management Life Test v1.6.3 (Source v2)
+name: Build Management Life Test v1.6.4 (Source v2)
 
 on:
   workflow_dispatch:
@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: management-life-test-v1-6-3-${{ github.ref }}
+  group: management-life-test-v1-6-4-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -26,8 +26,8 @@ jobs:
     env:
       SOURCE_ARCHIVE: MZ_SOURCE_v2.zip
       EXPECTED_SOURCE_VERSION: '2'
-      EXPECTED_APP_VERSION_NAME: '1.6.3'
-      EXPECTED_APP_VERSION_CODE: '86'
+      EXPECTED_APP_VERSION_NAME: '1.6.4'
+      EXPECTED_APP_VERSION_CODE: '87'
       EXPECTED_APP_ID: 'ir.modiriyatzendegi.test'
       PACKAGE_ROOT: release-package
       BUILD_TOOLS_VERSION: '35.0.0'
@@ -102,6 +102,15 @@ jobs:
           version_code="$(read_value APP_VERSION_CODE)"
           source_version="$(read_value SOURCE_ARCHIVE_VERSION)"
           database_version="$(read_value DATABASE_VERSION)"
+
+          echo "===== SOURCE METADATA FOUND ====="
+          echo "SOURCE_ID=$source_id"
+          echo "APP_ID=$app_id"
+          echo "APP_VERSION_NAME=$version_name"
+          echo "APP_VERSION_CODE=$version_code"
+          echo "SOURCE_ARCHIVE_VERSION=$source_version"
+          echo "DATABASE_VERSION=$database_version"
+          echo "================================="
 
           test "$source_version" = "$EXPECTED_SOURCE_VERSION"
           test "$app_id" = "$EXPECTED_APP_ID"
@@ -385,7 +394,7 @@ jobs:
       - name: Upload 11-part full package
         uses: actions/upload-artifact@v4
         with:
-          name: management-life-v1.6.3-build86-FULL-PACKAGE
+          name: management-life-v1.6.4-build87-FULL-PACKAGE
           path: |
             dist/*.zip
             dist/*.sha256
@@ -396,7 +405,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: management-life-v1.6.3-build86-failure-diagnostics
+          name: management-life-v1.6.4-build87-failure-diagnostics
           path: |
             release-package/04_BUILD_ENVIRONMENT/**
             release-package/05_BUILD_LOGS/**
