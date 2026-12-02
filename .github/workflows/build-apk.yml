@@ -1,4 +1,3 @@
-
 name: Build Management Life Test v1.6.4 (Source v2)
 
 on:
@@ -133,56 +132,6 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
           echo "Validated source $source_version; app $version_name ($version_code); ID $app_id"
-
-      - name: Fix legacy navigation test for five-item navigation
-        shell: bash
-        env:
-          PROJECT_DIR: ${{ steps.meta.outputs.project_dir }}
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          from pathlib import Path
-          import os
-          import zipfile
-
-          old = """assert 'navItem("خانه"' in text and 'navItem("ابزارها"' in text and 'navItem("بیشتر"' in text"""
-          new = """assert 'navItem("خانه"' in text and 'navItem("شاخه‌ها"' in text and 'navItem("منتخب‌ها"' in text and 'navItem("گزارش‌ها"' in text and 'navItem("بیشتر"' in text"""
-
-          project = Path(os.environ["PROJECT_DIR"])
-          test_file = project / "tools/tests/test_home_tools_grid_prototype.py"
-
-          assert test_file.is_file(), f"Test file not found: {test_file}"
-
-          content = test_file.read_text(encoding="utf-8")
-          assert old in content, "Expected legacy assertion was not found"
-
-          test_file.write_text(
-              content.replace(old, new),
-              encoding="utf-8"
-          )
-
-          archive = Path("MZ_SOURCE_v2.zip")
-          temp = archive.with_suffix(".fixed.zip")
-          target = "tools/tests/test_home_tools_grid_prototype.py"
-          found = False
-
-          with zipfile.ZipFile(archive, "r") as src:
-              with zipfile.ZipFile(temp, "w") as dst:
-                  for item in src.infolist():
-                      data = src.read(item.filename)
-
-                      if item.filename.endswith(target):
-                          text = data.decode("utf-8")
-                          assert old in text, "Legacy assertion not found inside source ZIP"
-                          data = text.replace(old, new).encode("utf-8")
-                          found = True
-
-                      dst.writestr(item, data)
-
-          assert found, "Test file not found inside source ZIP"
-
-          temp.replace(archive)
-          print("Five-item navigation test updated in extracted source and source ZIP.")
 
       - name: Create 11-part package structure and copy source
         shell: bash
