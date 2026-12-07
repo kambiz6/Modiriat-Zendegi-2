@@ -1,6 +1,9 @@
 name: Build Management Life Test v1.6.5 (Source v2.1)
 
 on:
+  push:
+    branches:
+      - build-new-apk
   workflow_dispatch:
 
 permissions:
