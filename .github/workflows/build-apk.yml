@@ -1,4 +1,4 @@
-name: Build Management Life Test v1.6.5 (Source v2.1)
+name: Build Management Life Test v1.6.6 (Source v2.2)
 
 on:
   push:
@@ -10,12 +10,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: management-life-test-v1-6-5
+  group: management-life-test-v1-6-6
   cancel-in-progress: false
 
 jobs:
   build-and-package:
-    name: Validate, test, sign and package SOURCE-38-TEST
+    name: Validate, test, sign and package SOURCE-39-TEST
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -118,21 +118,37 @@ jobs:
 
           printf '%s\n' "SOURCE_ID=$source_id" "SOURCE_ARCHIVE_VERSION=$source_version" "APP_ID=$app_id" "APP_VERSION_NAME=$version_name" "APP_VERSION_CODE=$version_code" "DATABASE_VERSION=$database_version"
 
-      - name: Repair source and create corrected source archive
+      - name: Apply SOURCE-39 patch and create corrected source archive
+        id: patched
         shell: bash
         env:
           PROJECT_DIR: ${{ steps.meta.outputs.project_dir }}
         run: |
           set -euo pipefail
-          python3 tools/repair_source_v2_1.py "$PROJECT_DIR/app/src/main/java/ir/kambiz/daftar/MainActivity.kt"
-          sed -i 's/^SOURCE_ARCHIVE_VERSION=2.1$/SOURCE_ARCHIVE_VERSION=2.1.1/' "$PROJECT_DIR/SOURCE_VERSION.txt"
-          cd "$GITHUB_WORKSPACE/source-extracted"
-          zip -qr "$GITHUB_WORKSPACE/MZ_SOURCE_v2.1.1.zip" "$(basename "$PROJECT_DIR")"
+          base64 --decode patches/source39.patch.gz.b64 | gzip --decompress > "$RUNNER_TEMP/source39.patch"
+          patch --batch --forward -p1 -d "$PROJECT_DIR" < "$RUNNER_TEMP/source39.patch"
+          python3 tools/repair_source_v2_2.py "$PROJECT_DIR/app/src/main/java/ir/kambiz/daftar/MainActivity.kt"
+          grep -Fq 'SOURCE_ID=SOURCE-39-TEST' "$PROJECT_DIR/SOURCE_VERSION.txt"
+          grep -Fq 'APP_VERSION_NAME=1.6.6' "$PROJECT_DIR/SOURCE_VERSION.txt"
+          grep -Fq 'APP_VERSION_CODE=89' "$PROJECT_DIR/SOURCE_VERSION.txt"
+          grep -Fq 'DATABASE_VERSION=19' "$PROJECT_DIR/SOURCE_VERSION.txt"
+          sed -i 's/^SOURCE_ARCHIVE_VERSION=2.2$/SOURCE_ARCHIVE_VERSION=2.2.1/' "$PROJECT_DIR/SOURCE_VERSION.txt"
+          mkdir -p "$GITHUB_WORKSPACE/archive-root/MZ_SOURCE_v2.2"
+          cp -a "$PROJECT_DIR/." "$GITHUB_WORKSPACE/archive-root/MZ_SOURCE_v2.2/"
+          cd "$GITHUB_WORKSPACE/archive-root"
+          zip -qr "$GITHUB_WORKSPACE/MZ_SOURCE_v2.2.1.zip" MZ_SOURCE_v2.2
           cd "$GITHUB_WORKSPACE"
-          sha256sum MZ_SOURCE_v2.1.1.zip > MZ_SOURCE_v2.1.1.zip.sha256
-          echo "PATCHED_SOURCE_ARCHIVE=MZ_SOURCE_v2.1.1.zip" >> "$GITHUB_ENV"
-          echo "PATCHED_SOURCE_SHA256=$(sha256sum MZ_SOURCE_v2.1.1.zip | awk '{print $1}')" >> "$GITHUB_ENV"
-
+          sha256sum MZ_SOURCE_v2.2.1.zip > MZ_SOURCE_v2.2.1.zip.sha256
+          echo "PATCHED_SOURCE_ARCHIVE=MZ_SOURCE_v2.2.1.zip" >> "$GITHUB_ENV"
+          echo "PATCHED_SOURCE_SHA256=$(sha256sum MZ_SOURCE_v2.2.1.zip | awk '{print $1}')" >> "$GITHUB_ENV"
+          echo "source_id=SOURCE-39-TEST" >> "$GITHUB_OUTPUT"
+          echo "database_version=19" >> "$GITHUB_OUTPUT"
+          {
+            echo "EXPECTED_SOURCE_ID=SOURCE-39-TEST"
+            echo "EXPECTED_APP_VERSION_NAME=1.6.6"
+            echo "EXPECTED_APP_VERSION_CODE=89"
+            echo "EXPECTED_DATABASE_VERSION=19"
+          } >> "$GITHUB_ENV"
       - name: Prepare 11-part package
         shell: bash
         run: |
@@ -146,10 +162,10 @@ jobs:
           cp "$GITHUB_WORKSPACE/$PATCHED_SOURCE_ARCHIVE.sha256" "$PACKAGE_ROOT/02_SOURCE_ARCHIVE/"
           cp -a "${{ steps.meta.outputs.project_dir }}/." "$PACKAGE_ROOT/03_EXTRACTED_SOURCE/"
           cp "${{ steps.meta.outputs.project_dir }}/app/src/main/java/ir/kambiz/daftar/MainActivity.kt" "$PACKAGE_ROOT/06_TEST_REPORTS/MainActivity.kt"
-          cp tools/repair_source_v2_1.py "$PACKAGE_ROOT/06_TEST_REPORTS/"
+          cp tools/repair_source_v2_2.py "$PACKAGE_ROOT/06_TEST_REPORTS/"
           printf 'PATCHED_SOURCE_ARCHIVE=%s\nPATCHED_SOURCE_SHA256=%s\n' "$PATCHED_SOURCE_ARCHIVE" "$PATCHED_SOURCE_SHA256" > "$PACKAGE_ROOT/06_TEST_REPORTS/SOURCE_REPAIR.txt"
 
-      - name: Run source checks (29 Python and 9 Kotlin/JVM tests required)
+      - name: Run source checks (30 Python and 10 Kotlin/JVM tests required)
         shell: bash
         working-directory: ${{ steps.meta.outputs.project_dir }}
         run: |
@@ -157,9 +173,9 @@ jobs:
           bash tools/run_source_checks.sh 2>&1 | tee "$GITHUB_WORKSPACE/$PACKAGE_ROOT/06_TEST_REPORTS/source-checks.log"
           log="$GITHUB_WORKSPACE/$PACKAGE_ROOT/06_TEST_REPORTS/source-checks.log"
           grep -Fq "PYTHON_RESULT=PASS" "$log"
-          grep -Fq "PYTHON_TEST_COUNT=29" "$log"
+          grep -Fq "PYTHON_TEST_COUNT=30" "$log"
           grep -Fq "KOTLIN_RESULT=PASS" "$log"
-          grep -Fq "KOTLIN_TEST_COUNT=9" "$log"
+          grep -Fq "KOTLIN_TEST_COUNT=10" "$log"
 
       - name: Run Gradle unit-test task
         shell: bash
@@ -216,8 +232,8 @@ jobs:
       - name: Write truthful build report and package
         shell: bash
         env:
-          SOURCE_ID: ${{ steps.meta.outputs.source_id }}
-          DATABASE_VERSION: ${{ steps.meta.outputs.database_version }}
+          SOURCE_ID: ${{ steps.patched.outputs.source_id }}
+          DATABASE_VERSION: ${{ steps.patched.outputs.database_version }}
           CERT_SHA256: ${{ steps.signing.outputs.cert_sha256 }}
         run: |
           set -euo pipefail
@@ -246,7 +262,7 @@ jobs:
 
           {
             echo "Build result: SUCCESS"
-            echo "Required source checks: 29 Python + 9 Kotlin/JVM passed."
+            echo "Required source checks: 30 Python + 10 Kotlin/JVM passed."
             echo "Gradle unit-test task: completed; inspect task log for NO-SOURCE status."
             echo "Android APK: assembled, package/version verified, signed with fixed test certificate."
             echo "Android device installation/runtime testing: NOT PERFORMED."
@@ -281,7 +297,7 @@ jobs:
       - name: Upload full package
         uses: actions/upload-artifact@v4
         with:
-          name: management-life-v1.6.5-build88-FULL-PACKAGE
+          name: management-life-v1.6.6-build89-FULL-PACKAGE
           path: |
             dist/*.zip
             dist/*.sha256
@@ -292,7 +308,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: SOURCE-38-TEST-build88-failure-diagnostics
+          name: SOURCE-39-TEST-build89-failure-diagnostics
           path: |
             release-package/04_BUILD_ENVIRONMENT/**
             release-package/05_BUILD_LOGS/**
