@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Repair SOURCE v2.1 Kotlin syntax and align the patched archive's test assertion."""
+"""Repair SOURCE v2.1 Kotlin syntax; preserve input workflow metadata and patch only the repaired archive test."""
 from pathlib import Path
 import sys
 
