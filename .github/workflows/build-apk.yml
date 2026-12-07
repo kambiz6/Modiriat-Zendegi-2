@@ -1,6 +1,13 @@
 name: Build Management Life Test v1.6.5 (Source v2.1)
 
 on:
+  push:
+    branches:
+      - build-new-apk
+    paths:
+      - '.github/workflows/build-apk.yml'
+      - 'MZ_SOURCE_v2.1.zip'
+      - 'MZ_SOURCE_v2.1.zip.sha256'
   workflow_dispatch:
 
 permissions:
