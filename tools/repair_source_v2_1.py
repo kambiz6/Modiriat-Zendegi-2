@@ -18,7 +18,7 @@ if count != 1:
 source.write_text(text.replace(bad, good, 1), encoding="utf-8")
 print("KOTLIN_AUDIT_HISTORY_STRING_REPAIR=PASS")
 
-root = source.parents[4]
+root = source.parents[7]
 test_file = root / "tools/tests/test_build_workflow_metadata.py"
 embedded_workflow = root / ".github/workflows/build-apk.yml"
 test_text = test_file.read_text(encoding="utf-8")
