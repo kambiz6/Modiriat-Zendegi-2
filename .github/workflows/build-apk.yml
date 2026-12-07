@@ -51,8 +51,17 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Prepare early failure diagnostics
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$PACKAGE_ROOT/04_BUILD_ENVIRONMENT" "$PACKAGE_ROOT/05_BUILD_LOGS" "$PACKAGE_ROOT/06_TEST_REPORTS"
+          printf '%s\n' "Workflow started for $EXPECTED_SOURCE_ID" > "$PACKAGE_ROOT/04_BUILD_ENVIRONMENT/CI_STARTED.txt"
+
       - name: Install Android SDK packages
         uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
 
       - name: Install required Android platforms and build tools
         shell: bash
