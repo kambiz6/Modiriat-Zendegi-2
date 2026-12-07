@@ -128,6 +128,7 @@ jobs:
           cp "$SOURCE_ARCHIVE" "$PACKAGE_ROOT/02_SOURCE_ARCHIVE/"
           cp "$SOURCE_ARCHIVE.sha256" "$PACKAGE_ROOT/02_SOURCE_ARCHIVE/"
           cp -a "${{ steps.meta.outputs.project_dir }}/." "$PACKAGE_ROOT/03_EXTRACTED_SOURCE/"
+          cp "${{ steps.meta.outputs.project_dir }}/app/src/main/java/ir/kambiz/daftar/MainActivity.kt" "$PACKAGE_ROOT/06_TEST_REPORTS/MainActivity.kt"
 
       - name: Run source checks (29 Python and 9 Kotlin/JVM tests required)
         shell: bash
